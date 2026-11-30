@@ -39,6 +39,11 @@ jobs:
           : > local.properties
           echo "Building with no backend configured"
 
+      - name: Leave out the Android-only modules (no Android SDK on the arm64 runner)
+        run: |
+          sed -i -E '/^include\(":(androidApp|baselineprofile)"\)/d' settings.gradle.kts
+          grep -n '^include' settings.gradle.kts
+
       - name: Build Linux DEB
         run: |
           set -euo pipefail
