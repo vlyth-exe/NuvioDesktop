@@ -1,0 +1,71 @@
+# Pi TV: build NuvioDesktop as a Linux arm64 .deb for a Raspberry Pi 5.
+# Source is the unmodified upstream release tag; only CI config differs.
+# No backend/Sentry/Trakt secrets: the app runs offline / without an account.
+name: Pi TV - Linux arm64 DEB
+
+on:
+  push:
+    branches: ["pitv/linux-arm64*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pitv-linux-arm64-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  deb:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Install Linux DEB build dependencies
+        run: bash ./scripts/linux/install-desktop-build-dependencies.sh fakeroot
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 25
+
+      - uses: gradle/actions/setup-gradle@v6
+
+      - name: Empty local.properties (offline build, no secrets)
+        run: |
+          : > local.properties
+          echo "Building with no backend configured"
+
+      - name: Leave out the Android-only modules (no Android SDK on the arm64 runner)
+        run: |
+          sed -i -E '/^include\(":(androidApp|baselineprofile)"\)/d' settings.gradle.kts
+          grep -n '^include' settings.gradle.kts
+
+      - name: Build Linux DEB
+        run: |
+          set -euo pipefail
+          free -h; nproc
+          ./gradlew \
+            :composeApp:packageReleaseDeb \
+            -Pcompose.desktop.packaging.checkJdkVendor=false \
+            --no-configuration-cache \
+            --no-daemon \
+            --stacktrace
+          mapfile -t debs < <(find composeApp/build/compose/binaries/main-release/deb -maxdepth 1 -type f -name '*.deb')
+          test "${#debs[@]}" -eq 1
+          version=$(grep -E '^VERSION_NAME=' composeApp/Configuration/DesktopVersion.properties | cut -d= -f2)
+          cp "${debs[0]}" "Nuvio-Linux-arm64-${version}.deb"
+          dpkg-deb --info "Nuvio-Linux-arm64-${version}.deb" | grep -E 'Package|Version|Architecture|Depends'
+          sha256sum Nuvio-Linux-arm64-*.deb | tee SHA256SUMS.txt
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: nuvio-linux-arm64-deb
+          path: |
+            Nuvio-Linux-arm64-*.deb
+            SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 14
