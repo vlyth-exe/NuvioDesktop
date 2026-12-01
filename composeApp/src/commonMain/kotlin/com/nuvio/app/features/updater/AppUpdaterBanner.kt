@@ -7,6 +7,8 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,6 +23,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -33,11 +36,13 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -75,6 +80,7 @@ import nuvio.composeapp.generated.resources.updates_preparing_download
 import nuvio.composeapp.generated.resources.updates_release_notes
 import nuvio.composeapp.generated.resources.updates_title_allow_installs
 import nuvio.composeapp.generated.resources.updates_title_available
+import kotlinx.coroutines.delay
 import org.jetbrains.compose.resources.stringResource
 
 @Composable
@@ -101,43 +107,40 @@ fun AppUpdaterHost(
     val update = state.update
     val showBanner = state.showDialog && update != null
 
-    Column(modifier = modifier) {
-        AnimatedVisibility(
-            visible = showBanner,
-            enter = expandVertically(
-                expandFrom = Alignment.Top,
-                animationSpec = tween(durationMillis = 300),
-            ) + fadeIn(animationSpec = tween(durationMillis = 180)),
-            exit = shrinkVertically(
-                shrinkTowards = Alignment.Top,
-                animationSpec = tween(durationMillis = 240),
-            ) + fadeOut(animationSpec = tween(durationMillis = 150)),
-        ) {
-            update?.let { availableUpdate ->
-                AppUpdateBanner(
-                    state = state,
-                    update = availableUpdate,
-                    onDownload = controller::downloadUpdate,
-                    onInstall = controller::installDownloadedUpdate,
-                    onShowReleaseNotes = { showReleaseNotes = true },
-                    onDismiss = controller::dismissDialog,
-                )
+    // Pi TV build: no banner (its Update button fetches a PC build that can't install here).
+    // Instead a small toast, once per new version per launch, that fades away by itself and
+    // never takes focus, so it doesn't get in the way of watching.
+    val toastShownFor = remember { mutableSetOf<String>() }
+    var toastTag by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(showBanner, update?.tag) {
+        val tag = update?.tag
+        if (showBanner && tag != null && toastShownFor.add(tag)) {
+            try {
+                toastTag = tag
+                delay(UPDATE_TOAST_MILLIS)
+            } finally {
+                toastTag = null
+                controller.dismissDialog()
             }
+        } else if (showBanner) {
+            controller.dismissDialog()
         }
+    }
 
-        Box(
+    Box(modifier = modifier) {
+        content()
+        AnimatedVisibility(
+            visible = toastTag != null,
             modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .then(
-                    if (showBanner) {
-                        Modifier.consumeWindowInsets(WindowInsets.statusBars)
-                    } else {
-                        Modifier
-                    },
-                ),
+                .align(Alignment.TopEnd)
+                .windowInsetsPadding(WindowInsets.statusBars)
+                .padding(24.dp),
+            enter = slideInVertically(animationSpec = tween(durationMillis = 300)) { -it / 2 } +
+                fadeIn(animationSpec = tween(durationMillis = 300)),
+            exit = slideOutVertically(animationSpec = tween(durationMillis = 400)) { -it / 2 } +
+                fadeOut(animationSpec = tween(durationMillis = 400)),
         ) {
-            content()
+            UpdateToast(tag = toastTag ?: update?.tag.orEmpty())
         }
     }
 
@@ -156,6 +159,47 @@ fun AppUpdaterHost(
     }
 }
 
+private const val UPDATE_TOAST_MILLIS = 6_000L
+
+@Composable
+private fun UpdateToast(tag: String) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f),
+        shadowElevation = 8.dp,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.CloudDownload,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.size(22.dp),
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = stringResource(Res.string.updates_title_available),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                )
+                Text(
+                    text = "Nuvio $tag",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@Suppress("unused")
 @Composable
 private fun AppUpdateBanner(
     state: AppUpdaterUiState,
